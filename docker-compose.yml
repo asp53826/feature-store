@@ -1,0 +1,36 @@
+# Runs the pieces that actually exist: the materializer seeds the online store,
+# then the serving API reads from it.
+#
+# A production deployment would put Kafka in front of the materializer and
+# Redis behind the online store. Both slot in behind the EventStream and
+# OnlineStore interfaces in fs/, and neither is implemented here, because an
+# adapter I have no way to run is worse than no adapter.
+services:
+  materialize:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    command: >
+      sh -c "python pipelines/generate.py --cards 800 --days 30 --out /data/transactions.jsonl &&
+             python pipelines/materialize.py --events /data/transactions.jsonl
+                    --online sqlite:/data/online.db"
+    volumes:
+      - fsdata:/data
+
+  serving:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    depends_on:
+      materialize:
+        condition: service_completed_successfully
+    environment:
+      FS_ONLINE_STORE: sqlite:/data/online.db
+      FS_STRICT_TTL: "0"
+    ports:
+      - "8000:8000"
+    volumes:
+      - fsdata:/data
+
+volumes:
+  fsdata:

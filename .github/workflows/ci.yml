@@ -1,0 +1,41 @@
+name: ci
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q
+
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: end to end, small
+        run: |
+          python pipelines/generate.py --cards 300 --days 20 --out data/tx.jsonl
+          python pipelines/materialize.py --events data/tx.jsonl
+          python pipelines/train.py --events data/tx.jsonl
+      # the leaky pipeline must keep reporting a higher number than it delivers.
+      # if that inversion ever stops holding, the demonstration is broken.
+      - name: leakage gap still reproduces
+        run: |
+          python - <<'PY'
+          import json
+          r = json.load(open("artifacts/training_report.json"))
+          assert r["leaky_reported"]["auc"] > r["leaky_actual"]["auc"], r
+          print("offline inflation:", r["offline_inflation_auc"])
+          PY
